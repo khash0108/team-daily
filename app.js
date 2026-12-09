@@ -1,21 +1,20 @@
-// Team Daily — static front end (GitHub Pages) + Supabase for logins and data.
+// Team Daily — static front end (GitHub Pages) + Supabase for data.
+// No login: anyone with the link picks their name; the choice is remembered in this browser.
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 
 const app = document.getElementById("app");
 const configured = /^https:\/\//.test(SUPABASE_URL) && !SUPABASE_ANON_KEY.startsWith("PASTE");
-const sb = configured ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+const sb = configured ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: false } }) : null;
+const ME_KEY = "teamDaily.memberId";
 
 const STATUSES = [["todo", "To do"], ["doing", "In progress"], ["done", "Done"]];
 const PRIORITIES = [["high", "High"], ["normal", "Normal"], ["low", "Low"]];
 const PRIO_RANK = { high: 0, normal: 1, low: 2 };
 
-let session = null;      // Supabase auth session
-let me = null;           // my profile row
-let everyone = [];       // all profiles I can see
-let recovering = false;  // arrived from a password-reset email
+let me = null;          // my member row
+let everyone = [];      // all members (active and hidden)
 let flashMsg = null;
-let authTab = "login";
 
 // ------------------------------------------------------------------ helpers
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
@@ -30,9 +29,8 @@ const prettyDay = (iso) => atNoon(iso).toLocaleDateString(undefined,
   { weekday: "short", year: "numeric", month: "short", day: "numeric" });
 const isWeekend = (iso) => [0, 6].includes(atNoon(iso).getDay());
 const timeOf = (ts) => new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-const nameOf = (id) => everyone.find((p) => p.id === id)?.display_name ?? (id ? "Former member" : "Unassigned");
-const members = () => everyone.filter((p) => p.approved);
-const canEdit = (t) => me.is_admin || t.assignee_id === me.id || t.created_by === me.id;
+const nameOf = (id) => everyone.find((p) => p.id === id)?.name ?? (id ? "Former member" : "Unassigned");
+const members = () => everyone.filter((p) => p.active);
 const formHtml = (name, inner, cls = "stack") => `<form data-form="${name}" class="${cls}">${inner}</form>`;
 
 async function q(promise) {
@@ -65,7 +63,7 @@ const sortTasks = (rows) => [...rows].sort((a, b) =>
 
 const userOptions = (list, selected, blank) =>
   (blank ? `<option value="">${esc(blank)}</option>` : "") +
-  list.map((u) => `<option value="${u.id}" ${u.id === selected ? "selected" : ""}>${esc(u.display_name)}</option>`).join("");
+  list.map((u) => `<option value="${u.id}" ${u.id === selected ? "selected" : ""}>${esc(u.name)}</option>`).join("");
 const prioOptions = (sel = "normal") =>
   PRIORITIES.map(([k, l]) => `<option value="${k}" ${k === sel ? "selected" : ""}>${l}</option>`).join("");
 
@@ -76,99 +74,59 @@ async function render() {
   const seq = ++renderSeq;
   const paint = (html) => { if (seq === renderSeq) app.innerHTML = html; };
   if (!configured) return paint(viewNotConfigured());
-  if (recovering) return paint(viewNewPassword());
-  if (!session) return paint(viewAuth());
 
   try {
-    everyone = await q(sb.from("profiles").select("*").order("display_name"));
-    me = everyone.find((p) => p.id === session.user.id) || null;
-    if (!me) return paint(viewMessage("Your account was removed from the team. Ask the team lead to sign you up again."));
-    if (!me.approved) return paint(viewMessage(
-      "Thanks for signing up! Your account is waiting for the team lead to approve it. " +
-      "Refresh this page after they approve you.", true));
+    everyone = await q(sb.from("members").select("*").order("name"));
+    const savedId = Number(localStorage.getItem(ME_KEY));
+    me = everyone.find((p) => p.id === savedId && p.active) || null;
+    if (!me) return paint(viewWhoAreYou());
 
     const { path, params } = route();
     const views = {
       "/today": viewToday, "/tasks": viewTasks, "/task": viewTaskEdit, "/history": viewHistory,
-      "/routine": viewRoutine, "/team": viewTeam, "/account": viewAccount,
+      "/routine": viewRoutine, "/team": viewTeam,
     };
-    let view = views[path] || viewToday;
-    if (path === "/team" && !me.is_admin) view = viewToday;
-    const body = await view(params);
+    const body = await (views[path] || viewToday)(params);
     paint(shell(path, body));
   } catch (err) {
     console.error(err);
-    paint(shell(route().path, `<div class="flash error">Something went wrong: ${esc(err.message)}</div>`));
+    paint(`<main class="narrow"><div class="card"><h1>Team Daily</h1>
+      <div class="flash error">Could not load data: ${esc(err.message)}</div>
+      <button data-action="refresh">Try again</button></div></main>`);
   }
 }
 
 function shell(path, body) {
   const link = (p, label) => `<a href="#${p}" class="${path === p ? "active" : ""}">${label}</a>`;
-  const waiting = everyone.filter((p) => !p.approved).length;
-  const wide = path === "/tasks" ? "wide" : ["/task", "/account"].includes(path) ? "narrow-top" : "";
+  const wide = path === "/tasks" ? "wide" : path === "/task" ? "narrow-top" : "";
   return `
   <header class="topbar">
     <a class="brand" href="#/today">Team Daily</a>
-    <nav>
-      ${link("/today", "Today")}${link("/tasks", "Tasks")}${link("/history", "Work log")}${link("/routine", "Routine")}
-      ${me?.is_admin ? link("/team", `Team${waiting ? ` <span class="badge">${waiting}</span>` : ""}`) : ""}
-    </nav>
-    <div class="who">
-      <a href="#/account">${esc(me?.display_name)}</a>
-      <button class="link" data-action="logout">Log out</button>
-    </div>
+    <nav>${link("/today", "Today")}${link("/tasks", "Tasks")}${link("/history", "Work log")}${link("/routine", "Routine")}${link("/team", "Team")}</nav>
+    <div class="who"><span>👤 ${esc(me.name)}</span><button class="link" data-action="switchUser">Not you?</button></div>
   </header>
   <div id="update-pill" class="update-pill" hidden><button data-action="refresh">New updates · Refresh</button></div>
   <main class="${wide}">${takeFlash()}${body}</main>`;
 }
 
-// ------------------------------------------------------------------ auth screens
 function viewNotConfigured() {
-  return `<main class="narrow"><div class="card">
-    <h1>Almost ready</h1>
-    <p>This site is not connected to its database yet.</p>
-    <p>Open <code>config.js</code> and paste your Supabase <b>Project URL</b> and <b>anon key</b>.
-    The README explains where to find them.</p></div></main>`;
+  return `<main class="narrow"><div class="card"><h1>Almost ready</h1>
+    <p>Open <code>config.js</code> and paste your Supabase <b>Project URL</b> and <b>publishable key</b>.</p></div></main>`;
 }
 
-function viewAuth() {
-  const tab = (id, label) => `<button class="${authTab === id ? "on" : ""}" data-action="authTab" data-tab="${id}">${label}</button>`;
-  const forms = {
-    login: formHtml("login", `
-      <label>Email <input type="email" name="email" required autocomplete="email"></label>
-      <label>Password <input type="password" name="password" required autocomplete="current-password"></label>
-      <button class="primary">Log in</button>
-      <button type="button" class="link" data-action="authTab" data-tab="forgot">Forgot password?</button>`),
-    signup: formHtml("signup", `
-      <label>Your name <input name="display_name" required placeholder="e.g. Bilguun"></label>
-      <label>Email <input type="email" name="email" required autocomplete="email"></label>
-      <label>Password <input type="password" name="password" minlength="6" required autocomplete="new-password"></label>
-      <button class="primary">Create account</button>
-      <p class="muted small">The first account becomes the team lead (admin). Later accounts wait for the team lead's approval.</p>`),
-    forgot: formHtml("forgot", `
-      <label>Email <input type="email" name="email" required autocomplete="email"></label>
-      <button class="primary">Send reset link</button>`),
-  };
+function viewWhoAreYou() {
+  const list = members();
   return `<main class="narrow"><div class="card">
     <h1>Team Daily</h1>
     <p class="muted">Daily routine, tasks and work log for our team.</p>
-    <div class="auth-tabs">${tab("login", "Log in")}${tab("signup", "Sign up")}</div>
-    ${takeFlash()}${forms[authTab]}</div></main>`;
-}
-
-function viewNewPassword() {
-  return `<main class="narrow"><div class="card">
-    <h1>Set a new password</h1>${takeFlash()}
-    ${formHtml("newPassword", `
-      <label>New password <input type="password" name="password" minlength="6" required autocomplete="new-password"></label>
-      <button class="primary">Save password</button>`)}</div></main>`;
-}
-
-function viewMessage(text, withRefresh = false) {
-  return `<main class="narrow"><div class="card">
-    <h1>Team Daily</h1><p>${esc(text)}</p>
-    <div class="row">${withRefresh ? `<button class="primary" data-action="refresh">Refresh</button>` : ""}
-    <button data-action="logout">Log out</button></div></div></main>`;
+    ${takeFlash()}
+    ${list.length ? `<h2>Who are you?</h2>
+      <div class="pick-list">${list.map((u) =>
+        `<button class="pick" data-action="pickMe" data-id="${u.id}">${esc(u.name)}</button>`).join("")}</div>
+      <hr><h2>New here?</h2>` : `<h2>Add your name to start</h2>`}
+    ${formHtml("join", `<input name="name" required placeholder="Your name, e.g. Bilguun" autocomplete="name">
+      <button class="primary">Join the team</button>`)}
+  </div></main>`;
 }
 
 // ------------------------------------------------------------------ Today
@@ -176,14 +134,14 @@ async function viewToday(params) {
   const day = validDay(params.get("d")) || today();
   const [routines, checks, myTasks, logs, openTasks] = await Promise.all([
     q(sb.from("routines").select("*").eq("active", true)),
-    q(sb.from("routine_checks").select("routine_id,user_id").eq("day", day)),
+    q(sb.from("routine_checks").select("routine_id,member_id").eq("day", day)),
     q(sb.from("tasks").select("*").eq("assignee_id", me.id).neq("status", "done")),
     q(sb.from("logs").select("*").eq("day", day).order("created_at")),
     q(sb.from("tasks").select("assignee_id").neq("status", "done")),
   ]);
-  const checked = new Set(checks.map((c) => `${c.routine_id}:${c.user_id}`));
+  const checked = new Set(checks.map((c) => `${c.routine_id}:${c.member_id}`));
   const itemsFor = (uid) => sortRoutines(routines.filter((r) =>
-    (!r.user_id || r.user_id === uid) && !(r.weekdays_only && isWeekend(day))));
+    (!r.member_id || r.member_id === uid) && !(r.weekdays_only && isWeekend(day))));
   const mine = itemsFor(me.id);
   const doneCount = mine.filter((r) => checked.has(`${r.id}:${me.id}`)).length;
   const isToday = day === today();
@@ -198,17 +156,17 @@ async function viewToday(params) {
         <span class="box"></span>${r.time_of_day ? `<span class="time">${esc(r.time_of_day)}</span>` : ""}
         <span>${esc(r.title)}</span></button></li>`;
     }).join("")}</ul>`
-    : `<p class="muted">No routine items yet.${me.is_admin ? ` <a href="#/routine">Set up the team routine</a>.` : ""}</p>`;
+    : `<p class="muted">No routine items yet. <a href="#/routine">Set up the team routine</a>.</p>`;
 
-  // group logs by person
   const byUser = {};
-  for (const l of logs) (byUser[l.user_id] ||= []).push(l);
+  for (const l of logs) (byUser[l.member_id] ||= []).push(l);
   const logHtml = Object.keys(byUser).length
-    ? Object.entries(byUser).sort(([a], [b]) => nameOf(a).localeCompare(nameOf(b))).map(([uid, list]) => `
+    ? Object.entries(byUser).map(([uid, list]) => [Number(uid), list])
+      .sort(([a], [b]) => nameOf(a).localeCompare(nameOf(b))).map(([uid, list]) => `
       <div class="log-group"><h3>${esc(nameOf(uid))}</h3>${list.map((l) => `
         <div class="log"><div class="log-text">${esc(l.content)}</div>
           <div class="log-meta">${timeOf(l.created_at)}
-          ${l.user_id === me.id || me.is_admin ? `<button class="link danger" data-action="deleteLog" data-id="${l.id}">delete</button>` : ""}
+          ${l.member_id === me.id ? `<button class="link danger" data-action="deleteLog" data-id="${l.id}">delete</button>` : ""}
           </div></div>`).join("")}</div>`).join("")
     : `<p class="muted">No one has written a log for this day yet.</p>`;
 
@@ -217,7 +175,7 @@ async function viewToday(params) {
     const done = items.filter((r) => checked.has(`${r.id}:${u.id}`)).length;
     const open = openTasks.filter((t) => t.assignee_id === u.id).length;
     const wrote = Boolean(byUser[u.id]);
-    return `<tr><td>${esc(u.display_name)}</td>
+    return `<tr><td>${esc(u.name)}</td>
       <td>${items.length ? `${done}/${items.length}${done === items.length ? ` <span class="tag ok">done</span>` : ""}` : `<span class="muted">-</span>`}</td>
       <td><a href="#/tasks?user=${u.id}">${open}</a></td>
       <td>${wrote ? `<span class="tag ok">written</span>` : `<span class="tag warn">not yet</span>`}</td></tr>`;
@@ -257,13 +215,14 @@ function taskCard(t, showAssignee = true) {
     t.due_date ? `<span class="${overdue ? "overdue" : ""}">Due ${esc(t.due_date)}</span>` : "",
     t.created_by && t.created_by !== t.assignee_id ? `<span>from ${esc(nameOf(t.created_by))}</span>` : "",
   ].join("");
-  const buttons = canEdit(t) ? `<div class="status-row">${STATUSES.filter(([k]) => k !== t.status)
-    .map(([k, l]) => `<button class="small" data-action="status" data-id="${t.id}" data-status="${k}">${l}</button>`).join("")}</div>` : "";
   return `<div class="task prio-${esc(t.priority)}${overdue ? " is-overdue" : ""}">
     <div class="task-head"><a class="task-title" href="#/task?id=${t.id}">${esc(t.title)}</a>
       ${t.priority === "high" ? `<span class="tag high">High</span>` : ""}</div>
     ${t.description ? `<p class="task-desc">${esc(t.description)}</p>` : ""}
-    <div class="task-meta">${meta}</div>${buttons}</div>`;
+    <div class="task-meta">${meta}</div>
+    <div class="status-row">${STATUSES.filter(([k]) => k !== t.status).map(([k, l]) =>
+      `<button class="small" data-action="status" data-id="${t.id}" data-status="${k}">${l}</button>`).join("")}</div>
+  </div>`;
 }
 
 function taskForm() {
@@ -279,7 +238,7 @@ function taskForm() {
 }
 
 async function viewTasks(params) {
-  const who = params.get("user") || "";
+  const who = Number(params.get("user")) || null;
   const showDone = params.get("done") === "1";
   let query = sb.from("tasks").select("*");
   if (who) query = query.eq("assignee_id", who);
@@ -306,14 +265,8 @@ async function viewTasks(params) {
 }
 
 async function viewTaskEdit(params) {
-  const rows = await q(sb.from("tasks").select("*").eq("id", params.get("id")));
-  const t = rows[0];
+  const t = (await q(sb.from("tasks").select("*").eq("id", Number(params.get("id")) || 0)))[0];
   if (!t) return `<div class="card"><p>That task no longer exists.</p><a class="btn" href="#/tasks">Back to tasks</a></div>`;
-  if (!canEdit(t)) return `<div class="card"><h1>${esc(t.title)}</h1>
-    <p class="task-desc">${esc(t.description)}</p>
-    <p class="muted">For ${esc(nameOf(t.assignee_id))} · from ${esc(nameOf(t.created_by))}${t.due_date ? ` · due ${esc(t.due_date)}` : ""}</p>
-    <p class="muted">Only the person it's assigned to, its creator, or an admin can change it.</p>
-    <a class="btn" href="#/tasks">Back</a></div>`;
   return `<div class="card"><h1>Edit task</h1>
     ${formHtml("editTask", `<input type="hidden" name="id" value="${t.id}">
       <label>Title <input name="title" value="${esc(t.title)}" required></label>
@@ -338,17 +291,17 @@ async function viewTaskEdit(params) {
 async function viewHistory(params) {
   const end = validDay(params.get("to")) || today();
   const start = validDay(params.get("from")) || addDays(end, -13);
-  const who = params.get("user") || "";
+  const who = Number(params.get("user")) || null;
   let query = sb.from("logs").select("*").gte("day", start).lte("day", end)
     .order("day", { ascending: false }).order("created_at");
-  if (who) query = query.eq("user_id", who);
+  if (who) query = query.eq("member_id", who);
   const rows = await q(query);
   const byDay = {};
   for (const l of rows) (byDay[l.day] ||= []).push(l);
   const days = Object.entries(byDay).map(([day, list]) => `
     <section class="card"><h2><a href="#/today?d=${day}">${prettyDay(day)}</a></h2>
-      ${list.sort((a, b) => nameOf(a.user_id).localeCompare(nameOf(b.user_id))).map((l) => `
-        <div class="log"><div class="log-who">${esc(nameOf(l.user_id))}</div><div class="log-text">${esc(l.content)}</div></div>`).join("")}
+      ${list.sort((a, b) => nameOf(a.member_id).localeCompare(nameOf(b.member_id))).map((l) => `
+        <div class="log"><div class="log-who">${esc(nameOf(l.member_id))}</div><div class="log-text">${esc(l.content)}</div></div>`).join("")}
     </section>`).join("");
   return `
   <div class="page-head"><h1>Work log history</h1>
@@ -364,132 +317,99 @@ async function viewHistory(params) {
 // ------------------------------------------------------------------ Routine
 async function viewRoutine() {
   const rows = sortRoutines(await q(sb.from("routines").select("*"))).sort((a, b) => b.active - a.active);
-  const addForm = me.is_admin ? `<section class="card"><h2>Add routine item</h2>
+  const body = rows.map((r) => `<tr class="${r.active ? "" : "inactive"}">
+      <td>${esc(r.time_of_day || "-")}</td>
+      <td>${esc(r.title)}${r.active ? "" : ` <span class="tag">paused</span>`}</td>
+      <td>${r.member_id ? esc(nameOf(r.member_id)) : "Everyone"}</td>
+      <td>${r.weekdays_only ? "Mon–Fri" : "Every day"}</td>
+      <td class="actions">
+        <button class="small" data-action="routineActive" data-id="${r.id}" data-active="${r.active ? "" : 1}">${r.active ? "Pause" : "Resume"}</button>
+        <button class="small danger" data-action="routineDelete" data-id="${r.id}">Delete</button></td>
+    </tr>`).join("") || `<tr><td colspan="5" class="muted">No routine items yet.</td></tr>`;
+  return `<h1>Daily routine</h1>
+    <p class="muted">These items appear on each person's Today page as a checklist. Items for "Everyone" show for the whole team.</p>
+    <section class="card"><h2>Add routine item</h2>
     ${formHtml("addRoutine", `
       <div class="row">
         <label class="grow">Item <input name="title" required placeholder="e.g. Morning stand-up"></label>
         <label>Time <input type="time" name="time_of_day"></label>
-        <label>For <select name="user_id">${userOptions(members(), null, "Everyone")}</select></label>
+        <label>For <select name="member_id">${userOptions(members(), null, "Everyone")}</select></label>
       </div>
       <label class="inline"><input type="checkbox" name="weekdays_only" value="1" checked> Weekdays only (Mon–Fri)</label>
-      <div><button class="primary">Add</button></div>`)}</section>` : "";
-  const body = rows.map((r) => `<tr class="${r.active ? "" : "inactive"}">
-      <td>${esc(r.time_of_day || "-")}</td>
-      <td>${esc(r.title)}${r.active ? "" : ` <span class="tag">paused</span>`}</td>
-      <td>${r.user_id ? esc(nameOf(r.user_id)) : "Everyone"}</td>
-      <td>${r.weekdays_only ? "Mon–Fri" : "Every day"}</td>
-      ${me.is_admin ? `<td class="actions">
-        <button class="small" data-action="routineActive" data-id="${r.id}" data-active="${r.active ? "" : 1}">${r.active ? "Pause" : "Resume"}</button>
-        <button class="small danger" data-action="routineDelete" data-id="${r.id}">Delete</button></td>` : ""}
-    </tr>`).join("") || `<tr><td colspan="5" class="muted">No routine items yet.</td></tr>`;
-  return `<h1>Daily routine</h1>
-    <p class="muted">These items appear on each person's Today page as a checklist. Items for "Everyone" show for the whole team.</p>
-    ${addForm}
+      <div><button class="primary">Add</button></div>`)}</section>
     <section class="card"><table class="table">
-      <thead><tr><th>Time</th><th>Item</th><th>For</th><th>Days</th>${me.is_admin ? "<th></th>" : ""}</tr></thead>
+      <thead><tr><th>Time</th><th>Item</th><th>For</th><th>Days</th><th></th></tr></thead>
       <tbody>${body}</tbody></table></section>`;
 }
 
-// ------------------------------------------------------------------ Team (admin)
+// ------------------------------------------------------------------ Team
 async function viewTeam() {
-  const waiting = everyone.filter((p) => !p.approved);
-  const active = members();
-  const waitingHtml = waiting.length ? `<section class="card highlight"><h2>Waiting for approval</h2>
-    <table class="table"><tbody>${waiting.map((u) => `<tr>
-      <td>${esc(u.display_name)}</td><td class="muted">${esc(u.email)}</td>
-      <td class="actions"><button class="small primary" data-action="approve" data-id="${u.id}">Approve</button>
-      <button class="small danger" data-action="deleteMember" data-id="${u.id}">Delete</button></td></tr>`).join("")}
-    </tbody></table></section>` : "";
+  const hidden = everyone.filter((p) => !p.active);
   return `<h1>Team members</h1>
-    <p class="muted">To add someone, send them this site's link and ask them to <b>Sign up</b>. They then appear here for you to approve.</p>
-    ${waitingHtml}
+    <p class="muted">Share this page's link with your team. Each person picks their name the first time they open it.</p>
+    <section class="card"><h2>Add a member</h2>
+      ${formHtml("addMember", `<input name="name" required placeholder="Name">
+        <div><button class="primary">Add</button></div>`, "row")}</section>
     <section class="card"><table class="table">
-      <thead><tr><th>Name</th><th>Email</th><th>Role</th><th></th></tr></thead>
-      <tbody>${active.map((u) => `<tr>
-        <td>${esc(u.display_name)}</td><td class="muted">${esc(u.email)}</td>
-        <td>${u.is_admin ? "Admin" : "Member"}${u.id === me.id ? " (you)" : ""}</td>
-        <td class="actions">${u.id === me.id ? "" : `
-          <button class="small" data-action="toggleAdmin" data-id="${u.id}" data-admin="${u.is_admin ? "" : 1}">${u.is_admin ? "Make member" : "Make admin"}</button>
-          <button class="small danger" data-action="removeAccess" data-id="${u.id}">Remove access</button>`}</td>
-      </tr>`).join("")}</tbody></table></section>`;
-}
-
-// ------------------------------------------------------------------ Account
-async function viewAccount() {
-  return `<div class="card"><h1>My account</h1>
-    <p class="muted">${esc(me.email)}${me.is_admin ? " · admin" : ""}</p>
-    ${formHtml("saveName", `<label>Display name <input name="display_name" value="${esc(me.display_name)}" required></label>
-      <div><button class="primary">Save name</button></div>`)}
-    <hr>
-    ${formHtml("changePassword", `<label>New password <input type="password" name="password" minlength="6" required autocomplete="new-password"></label>
-      <div><button class="primary">Change password</button></div>`)}</div>`;
+      <thead><tr><th>Name</th><th></th></tr></thead>
+      <tbody>${members().map((u) => `<tr>
+        <td>${esc(u.name)}${u.id === me.id ? " (you)" : ""}</td>
+        <td class="actions">
+          <button class="small" data-action="renameMember" data-id="${u.id}">Rename</button>
+          ${u.id === me.id ? "" : `<button class="small danger" data-action="hideMember" data-id="${u.id}">Remove</button>`}
+        </td></tr>`).join("")}</tbody></table></section>
+    ${hidden.length ? `<section class="card"><h2>Removed</h2><table class="table"><tbody>${hidden.map((u) => `<tr>
+      <td class="muted">${esc(u.name)}</td>
+      <td class="actions"><button class="small" data-action="restoreMember" data-id="${u.id}">Restore</button></td></tr>`).join("")}
+      </tbody></table></section>` : ""}`;
 }
 
 // ------------------------------------------------------------------ form submits
 const forms = {
-  async login(v) {
-    await q(sb.auth.signInWithPassword({ email: v.email.trim(), password: v.password }));
+  async join(v) {
+    const name = v.name.trim();
+    const existing = members().find((m) => m.name.toLowerCase() === name.toLowerCase());
+    const row = existing || (await q(sb.from("members").insert({ name }).select().single()));
+    localStorage.setItem(ME_KEY, row.id);
+    flash(`Welcome, ${row.name}!`);
   },
-  async signup(v) {
-    const data = await q(sb.auth.signUp({
-      email: v.email.trim(), password: v.password,
-      options: { data: { display_name: v.display_name.trim() }, emailRedirectTo: location.origin + location.pathname },
-    }));
-    if (!data.session) {
-      authTab = "login";
-      flash("Account created. Check your email for a confirmation link, then log in.");
-    }
-  },
-  async forgot(v) {
-    await q(sb.auth.resetPasswordForEmail(v.email.trim(), { redirectTo: location.origin + location.pathname }));
-    authTab = "login";
-    flash("If that email has an account, a reset link is on its way.");
-  },
-  async newPassword(v) {
-    await q(sb.auth.updateUser({ password: v.password }));
-    recovering = false;
-    flash("Password saved.");
-    history.replaceState(null, "", location.pathname + "#/today");
+  async addMember(v) {
+    await q(sb.from("members").insert({ name: v.name.trim() }));
+    flash("Member added.");
   },
   async addTask(v) {
     await q(sb.from("tasks").insert({
       title: v.title.trim(), description: (v.description || "").trim(),
-      assignee_id: v.assignee_id || me.id, due_date: v.due_date || null, priority: v.priority || "normal",
+      assignee_id: Number(v.assignee_id) || me.id, created_by: me.id,
+      due_date: v.due_date || null, priority: v.priority || "normal",
     }));
     flash("Task added.");
   },
   async editTask(v) {
     await q(sb.from("tasks").update({
-      title: v.title.trim(), description: (v.description || "").trim(), assignee_id: v.assignee_id || null,
-      due_date: v.due_date || null, priority: v.priority, status: v.status,
-    }).eq("id", v.id));
+      title: v.title.trim(), description: (v.description || "").trim(),
+      assignee_id: Number(v.assignee_id) || null, due_date: v.due_date || null,
+      priority: v.priority, status: v.status,
+    }).eq("id", Number(v.id)));
     flash("Task updated.");
     go("#/tasks");
   },
   async addLog(v) {
-    await q(sb.from("logs").insert({ day: v.day, content: v.content.trim() }));
+    await q(sb.from("logs").insert({ member_id: me.id, day: v.day, content: v.content.trim() }));
     flash("Work log saved.");
   },
   async addRoutine(v) {
     await q(sb.from("routines").insert({
-      title: v.title.trim(), time_of_day: v.time_of_day || "", user_id: v.user_id || null,
-      weekdays_only: Boolean(v.weekdays_only),
+      title: v.title.trim(), time_of_day: v.time_of_day || "",
+      member_id: Number(v.member_id) || null, weekdays_only: Boolean(v.weekdays_only),
     }));
     flash("Routine item added.");
-  },
-  async saveName(v) {
-    await q(sb.from("profiles").update({ display_name: v.display_name.trim() }).eq("id", me.id));
-    flash("Name saved.");
-  },
-  async changePassword(v) {
-    await q(sb.auth.updateUser({ password: v.password }));
-    flash("Password changed.");
   },
   filterTasks(v) {
     const p = new URLSearchParams();
     if (v.user) p.set("user", v.user);
     if (v.done) p.set("done", "1");
-    go(`#/tasks${p.size ? "?" + p : ""}`);
+    go(`#/tasks${[...p].length ? "?" + p : ""}`);
     return "navigated";
   },
   filterHistory(v) {
@@ -503,11 +423,9 @@ app.addEventListener("submit", async (e) => {
   if (!form) return;
   e.preventDefault();
   const values = Object.fromEntries(new FormData(form));
-  const buttons = form.querySelectorAll("button");
-  buttons.forEach((b) => (b.disabled = true));
+  form.querySelectorAll("button").forEach((b) => (b.disabled = true));
   try {
-    const result = await forms[form.dataset.form](values);
-    if (result === "navigated") return;
+    if ((await forms[form.dataset.form](values)) === "navigated") return;
   } catch (err) {
     flash(err.message, "error");
   }
@@ -520,50 +438,45 @@ app.addEventListener("change", (e) => {
 
 // ------------------------------------------------------------------ button actions
 const actions = {
-  authTab(d) { authTab = d.tab; },
   refresh() {},
-  async logout() {
-    await sb.auth.signOut();
-  },
+  pickMe(d) { localStorage.setItem(ME_KEY, d.id); },
+  switchUser() { localStorage.removeItem(ME_KEY); },
   async check(d) {
-    const key = { routine_id: Number(d.id), user_id: me.id, day: d.day };
+    const key = { routine_id: Number(d.id), member_id: me.id, day: d.day };
     if (d.on) await q(sb.from("routine_checks").delete().match(key));
     else await q(sb.from("routine_checks").insert(key));
   },
   async status(d) {
-    await q(sb.from("tasks").update({ status: d.status }).eq("id", d.id));
+    await q(sb.from("tasks").update({ status: d.status }).eq("id", Number(d.id)));
   },
   async deleteTask(d) {
     if (!confirm("Delete this task?")) return "cancel";
-    await q(sb.from("tasks").delete().eq("id", d.id));
+    await q(sb.from("tasks").delete().eq("id", Number(d.id)));
     flash("Task deleted.");
     go("#/tasks");
   },
   async deleteLog(d) {
     if (!confirm("Delete this work log entry?")) return "cancel";
-    await q(sb.from("logs").delete().eq("id", d.id));
+    await q(sb.from("logs").delete().eq("id", Number(d.id)));
   },
   async routineActive(d) {
-    await q(sb.from("routines").update({ active: Boolean(d.active) }).eq("id", d.id));
+    await q(sb.from("routines").update({ active: Boolean(d.active) }).eq("id", Number(d.id)));
   },
   async routineDelete(d) {
     if (!confirm("Delete this routine item and its history?")) return "cancel";
-    await q(sb.from("routines").delete().eq("id", d.id));
+    await q(sb.from("routines").delete().eq("id", Number(d.id)));
   },
-  async approve(d) {
-    await q(sb.from("profiles").update({ approved: true }).eq("id", d.id));
-    flash(`${nameOf(d.id)} can now use Team Daily.`);
+  async renameMember(d) {
+    const name = prompt("New name:", nameOf(Number(d.id)));
+    if (!name || !name.trim()) return "cancel";
+    await q(sb.from("members").update({ name: name.trim() }).eq("id", Number(d.id)));
   },
-  async toggleAdmin(d) {
-    await q(sb.from("profiles").update({ is_admin: Boolean(d.admin) }).eq("id", d.id));
+  async hideMember(d) {
+    if (!confirm(`Remove ${nameOf(Number(d.id))} from the team? Their past tasks and logs are kept.`)) return "cancel";
+    await q(sb.from("members").update({ active: false }).eq("id", Number(d.id)));
   },
-  async removeAccess(d) {
-    if (!confirm("Remove this person's access? Their past tasks and logs are kept.")) return "cancel";
-    await q(sb.from("profiles").update({ approved: false, is_admin: false }).eq("id", d.id));
-  },
-  async deleteMember(d) {
-    if (!confirm("Delete this sign-up?")) return "cancel";
-    await q(sb.from("profiles").delete().eq("id", d.id));
+  async restoreMember(d) {
+    await q(sb.from("members").update({ active: true }).eq("id", Number(d.id)));
   },
 };
 
@@ -573,8 +486,7 @@ app.addEventListener("click", async (e) => {
   e.preventDefault();
   el.disabled = true;
   try {
-    const result = await actions[el.dataset.action]({ ...el.dataset });
-    if (result === "cancel") { el.disabled = false; return; }
+    if ((await actions[el.dataset.action]({ ...el.dataset })) === "cancel") { el.disabled = false; return; }
   } catch (err) {
     flash(err.message, "error");
   }
@@ -582,7 +494,6 @@ app.addEventListener("click", async (e) => {
 });
 
 // ------------------------------------------------------------------ live updates
-let channel = null;
 let refreshTimer = null;
 
 function isEditing() {
@@ -598,31 +509,9 @@ function onRemoteChange() {
   }, 600);
 }
 
-function setRealtime(on) {
-  if (on && !channel) {
-    channel = sb.channel("team-daily")
-      .on("postgres_changes", { event: "*", schema: "public" }, onRemoteChange)
-      .subscribe();
-  } else if (!on && channel) {
-    sb.removeChannel(channel);
-    channel = null;
-  }
-}
-
 // ------------------------------------------------------------------ start
 window.addEventListener("hashchange", render);
-
-if (!configured) {
-  render();
-} else {
-  sb.auth.onAuthStateChange((event, newSession) => {
-    if (event === "PASSWORD_RECOVERY") recovering = true;
-    const userChanged = (session?.user.id || null) !== (newSession?.user.id || null);
-    session = newSession;
-    setRealtime(Boolean(session));
-    // Token refreshes happen in the background; only redraw when something visible changed.
-    if (event === "INITIAL_SESSION" || event === "PASSWORD_RECOVERY" || userChanged) {
-      setTimeout(render, 0);
-    }
-  });
+if (configured) {
+  sb.channel("team-daily").on("postgres_changes", { event: "*", schema: "public" }, onRemoteChange).subscribe();
 }
+render();
