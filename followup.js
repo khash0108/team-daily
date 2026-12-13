@@ -152,7 +152,7 @@ function viewRow(t, i) {
   return `<tr class="${t.status === "done" ? "done" : ""}">
     <td class="c">${i + 1}</td>
     <td class="title">${esc(t.title)}</td>
-    <td class="owners">${esc(t.owners)}</td>
+    <td class="owners">${splitPeople(t.owners).map((p) => `<span class="person">${esc(p)}</span>`).join("")}</td>
     <td class="date">${shortDay(t.start_date)}</td>
     <td class="date ${isLate(t) ? "late" : ""}" ${isLate(t) ? `title="Хугацаа хэтэрсэн"` : ""}>${shortDay(t.due_date)}</td>
     <td class="st ${t.status}">${statusSelect(t)}</td>
