@@ -81,3 +81,6 @@ begin
   (t1, '', 'Хийгдэж дууссан'),
   (t2, '', '12/13: jjjj, 12/14');
 end $$;
+
+-- make the new tables visible to the website immediately
+notify pgrst, 'reload schema';
