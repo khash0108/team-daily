@@ -102,7 +102,7 @@ function shell(path, body) {
   return `
   <header class="topbar">
     <a class="brand" href="#/today">Team Daily</a>
-    <nav>${link("/today", "Today")}${link("/tasks", "Tasks")}${link("/history", "Work log")}${link("/routine", "Routine")}${link("/team", "Team")}</nav>
+    <nav>${link("/today", "Today")}${link("/tasks", "Tasks")}${link("/history", "Work log")}${link("/routine", "Routine")}${link("/team", "Team")}<a href="followup.html">Task follow-up</a></nav>
     <div class="who"><span>👤 ${esc(me.name)}</span><button class="link" data-action="switchUser">Not you?</button></div>
   </header>
   <div id="update-pill" class="update-pill" hidden><button data-action="refresh">New updates · Refresh</button></div>

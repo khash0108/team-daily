@@ -10,7 +10,13 @@ There's no login: anyone with the link picks their name and starts working. The 
 - **Routine**: daily checklist items for everyone or for one person.
 - **Team**: add, rename or remove team members.
 
+- **Task follow-up** (`followup.html`): the team's Excel follow-up sheet (Ажлын лист) as a shared table: №, task, owners, start date, planned end date, status and progress notes. Everyone writes their progress in the Тайлбар column, and each note keeps its date and author. Overdue tasks show the due date in red. You can filter by person or status, and **Excel (CSV) татах** downloads the table.
+
 Pages update by themselves when a teammate changes something.
+
+### Adding Task follow-up to an existing setup
+
+In Supabase **SQL Editor** → **New query**, paste the whole of `followup-schema.sql` and click **Run**. It only adds two new tables (`followup_tasks`, `followup_notes`) and fills in the tasks from the Excel sheet. It doesn't change or delete any existing data. Don't re-run `supabase-schema.sql`: that one resets all tables.
 
 ## Setup
 

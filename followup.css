@@ -1,0 +1,68 @@
+/* Task follow-up page (uses the variables from style.css) */
+.fu-main { max-width: 1500px; margin: 1.25rem auto; padding: 0 1rem; }
+.who-name { font-size: .85rem; }
+.who-name input { width: 11rem; }
+
+.fu-head { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; margin-bottom: .75rem; }
+.fu-head h1 { margin: 0 auto 0 0; }
+.chips { display: flex; gap: .5rem; flex-wrap: wrap; }
+.chip { padding: .2rem .7rem; border-radius: 999px; background: var(--card); border: 1px solid var(--line); font-size: .85rem; }
+.chip b { margin-left: .25rem; }
+.chip.ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+.chip.bad { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
+
+.filters { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin-bottom: .75rem; }
+.filters input[type=search] { width: 16rem; }
+.filters select { width: auto; }
+.fu-btn {
+  padding: .4rem .8rem; border: 1px solid var(--line); border-radius: 6px; background: #fff;
+  cursor: pointer; white-space: nowrap;
+}
+.fu-btn:hover { border-color: var(--accent); color: var(--accent); }
+.fu-btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.fu-btn.danger:hover { border-color: var(--danger); color: var(--danger); }
+.icon-btn { border: 0; background: none; cursor: pointer; color: var(--muted); padding: .1rem .3rem; border-radius: 4px; }
+.icon-btn:hover { background: var(--accent-soft); color: var(--accent); }
+
+.table-wrap { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+table.fu { width: 100%; border-collapse: collapse; font-size: .9rem; }
+table.fu th {
+  background: #cfe7f5; font-weight: 600; text-align: center; padding: .55rem .5rem;
+  border: 1px dashed #9fb6c4; position: sticky; top: 0; white-space: nowrap;
+}
+table.fu td { border: 1px dashed #c4ccd4; padding: .45rem .55rem; vertical-align: middle; }
+table.fu td.c { text-align: center; }
+table.fu td.title { min-width: 22rem; }
+table.fu td.owners { text-align: center; min-width: 9rem; }
+table.fu td.date { text-align: center; white-space: nowrap; }
+table.fu td.date.late { color: var(--danger); font-weight: 600; }
+table.fu td.notes { min-width: 18rem; }
+table.fu td.acts { white-space: nowrap; text-align: center; }
+table.fu tr.done td:not(.st) { color: var(--muted); }
+table.fu tr.editing td { background: #fffbea; }
+table.fu td input, table.fu td textarea { padding: .3rem .45rem; }
+
+/* status cell, coloured like the Excel sheet */
+td.st { text-align: center; min-width: 8rem; }
+td.st select { border: 0; background: transparent; text-align: center; font-weight: 600; cursor: pointer; width: auto; }
+td.st.done { background: #c6efce; } td.st.done select { color: #006100; }
+td.st.ongoing { background: #fff; } td.st.ongoing select { color: var(--text); }
+td.st.not_started { background: #eef0f3; } td.st.not_started select { color: var(--muted); }
+td.st.blocked { background: #ffc7ce; } td.st.blocked select { color: #9c0006; }
+
+/* progress notes */
+.note { display: flex; gap: .3rem; align-items: baseline; line-height: 1.35; margin-bottom: .2rem; }
+.note .meta { color: var(--muted); font-size: .78rem; white-space: nowrap; }
+.note .del { visibility: hidden; margin-left: auto; }
+.note:hover .del { visibility: visible; }
+.more { font-size: .8rem; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; }
+.note-form { display: flex; gap: .3rem; margin-top: .25rem; }
+.note-form input { font-size: .85rem; }
+
+.add-row td { background: #f7fafd; }
+.empty { text-align: center; color: var(--muted); padding: 1.5rem; }
+.toast {
+  position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); padding: .5rem 1rem;
+  border-radius: 8px; background: var(--text); color: #fff; font-size: .9rem; z-index: 20;
+}
+.toast.err { background: var(--danger); }

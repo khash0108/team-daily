@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="mn">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Task follow-up — Team Daily</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="followup.css">
+  <script type="module" src="followup.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="index.html">Team Daily</a>
+    <nav>
+      <a href="index.html#/today">Today</a>
+      <a href="index.html#/tasks">Tasks</a>
+      <a class="active" href="followup.html">Task follow-up</a>
+    </nav>
+    <label class="inline who-name">Таны нэр
+      <input id="me" list="people" placeholder="Нэрээ бичнэ үү" autocomplete="off">
+    </label>
+  </header>
+  <datalist id="people"></datalist>
+  <main class="fu-main" id="app"><p class="loading">Ачаалж байна…</p></main>
+</body>
+</html>
